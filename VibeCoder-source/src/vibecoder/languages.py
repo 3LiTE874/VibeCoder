@@ -278,6 +278,16 @@ for lang in LANGUAGES:
         _FILENAME_MAP[name.lower()] = lang.id
 
 
+def extension_for_language(language_id: str) -> str:
+    """Suffix used when an unsaved buffer is run from a scratch file."""
+    info = _BY_ID.get(language_id)
+    if info and info.extensions:
+        return info.extensions[0]
+    if language_id in {"python", "qiskit"}:
+        return ".py"
+    return ".txt"
+
+
 def language_for_path(path: str | Path | None) -> str:
     if not path:
         return "plain"

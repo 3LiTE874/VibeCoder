@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, QTimer, Qt
@@ -27,7 +28,7 @@ from vibecoder.explorer_panel import ExplorerPanel, ExplorerTitleBar
 from vibecoder.files import TextOpenError, read_editor_text
 from vibecoder.session import load_session, save_session, tab_record
 from vibecoder.glossary import explain, lookup
-from vibecoder.languages import LANGUAGES, label_for_language
+from vibecoder.languages import LANGUAGES, extension_for_language, label_for_language
 from vibecoder.listing import ListingError, format_listing
 from vibecoder.output_panel import OutputPanel
 from vibecoder.runner import command_for
@@ -579,11 +580,7 @@ class MainWindow(QMainWindow):
         tab = self._current_tab()
         if not tab:
             return
-        path = Path(tab.file_path) if tab.file_path else None
-        if path is None or tab.modified or not path.is_file():
-            if not self._save_file():
-                return
-            path = Path(tab.file_path) if tab.file_path else None
+        path = self._prepare_run_path(tab)
         if path is None:
             return
         argv, error = command_for(tab.editor.language_id, path)
@@ -595,10 +592,36 @@ class MainWindow(QMainWindow):
         if self._run_process.state() != QProcess.ProcessState.NotRunning:
             self._run_process.kill()
             self._run_process.waitForFinished(1000)
-        self._run_process.setWorkingDirectory(str(path.parent))
+        work = path.parent
+        if not tab.file_path and Path(self._explorer.root_path).is_dir():
+            work = Path(self._explorer.root_path)
+        self._run_process.setWorkingDirectory(str(work))
         self._run_process.setProcessEnvironment(QProcessEnvironment.systemEnvironment())
+        if not tab.file_path:
+            self.statusBar().showMessage("Running the unsaved buffer", 3000)
         self._output.append(" ".join(argv))
         self._run_process.start(argv[0], argv[1:])
+
+    def _prepare_run_path(self, tab: EditorTab) -> Path | None:
+        """Named files are saved in place. An untitled buffer runs from a scratch file."""
+        if tab.file_path:
+            target = Path(tab.file_path)
+            if tab.modified or not target.is_file():
+                if not self._save_tab(tab):
+                    return None
+            return Path(tab.file_path)
+        folder = Path(tempfile.gettempdir()) / "vibecoder-run"
+        ext = extension_for_language(tab.editor.language_id)
+        path = folder / f"untitled-{id(tab)}{ext}"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(tab.editor.text(), encoding="utf-8")
+        except OSError as exc:
+            self._show_output()
+            self._output.clear()
+            self._output.append(f"Could not start the unsaved buffer: {exc}")
+            return None
+        return path
 
     def _stop_run(self) -> None:
         if self._run_process.state() != QProcess.ProcessState.NotRunning:
